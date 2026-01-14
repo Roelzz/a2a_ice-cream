@@ -10,6 +10,8 @@ This agent implements the emulator pattern for Microsoft Copilot Studio:
 import logging
 import os
 import re
+import json
+import copy
 from typing import Optional
 
 from dotenv import load_dotenv
@@ -120,208 +122,454 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
         return response
 
 
-class OpenAIService:
-    """Simple OpenAI service for generating responses"""
+# Initial inventory configuration
+INITIAL_INVENTORY = {
+    "flavors": {
+        "vanilla": 20,
+        "chocolate": 15,
+        "strawberry": 12,
+        "mint": 18,
+        "cookie": 10,
+        "pistachio": 8,
+        "lemon": 14
+    },
+    "containers": {
+        "cup": 50,
+        "cone": 30
+    },
+    "max_scoops_per_order": 10
+}
+
+
+class InventoryManager:
+    """Manages ice cream shop inventory in-memory"""
 
     def __init__(self):
+        # Deep copy to avoid modifying the constant
+        self.inventory = copy.deepcopy(INITIAL_INVENTORY)
+        logger.info("Initialized inventory")
+        logger.info(f"Flavors: {self.inventory['flavors']}")
+        logger.info(f"Containers: {self.inventory['containers']}")
+
+    def get_stock(self, item_type: str, item_name: str = None) -> dict:
+        """Get stock level(s)"""
+        if item_type == "flavor":
+            if item_name:
+                return {"item": item_name, "stock": self.inventory["flavors"].get(item_name, 0)}
+            return {"items": self.inventory["flavors"]}
+        elif item_type == "container":
+            if item_name:
+                return {"item": item_name, "stock": self.inventory["containers"].get(item_name, 0)}
+            return {"items": self.inventory["containers"]}
+        return {"error": "Unknown item type"}
+
+    def place_order(self, flavor: str, scoops: int, container: str) -> dict:
+        """Place an order - subtract from inventory"""
+        logger.info(f"Attempting to place order: {scoops} scoops of {flavor} in a {container}")
+
+        # Validate flavor
+        if flavor not in self.inventory["flavors"]:
+            return {"success": False, "error": f"Flavor '{flavor}' not available"}
+
+        # Check flavor stock
+        if self.inventory["flavors"][flavor] <= 0:
+            return {"success": False, "error": f"Sorry, {flavor} is out of stock"}
+
+        # Validate container
+        if container not in self.inventory["containers"]:
+            return {"success": False, "error": f"Container '{container}' not available"}
+
+        # Check container stock
+        if self.inventory["containers"][container] <= 0:
+            return {"success": False, "error": f"Sorry, {container}s are out of stock"}
+
+        # Validate scoops
+        if scoops > self.inventory["max_scoops_per_order"]:
+            return {"success": False, "error": f"Maximum {self.inventory['max_scoops_per_order']} scoops per order"}
+
+        # Subtract from inventory
+        self.inventory["flavors"][flavor] -= 1  # Each order uses 1 unit of flavor
+        self.inventory["containers"][container] -= 1
+
+        logger.info(f"Order placed successfully")
+        logger.info(f"Updated inventory - {flavor}: {self.inventory['flavors'][flavor]}, {container}: {self.inventory['containers'][container]}")
+
+        return {
+            "success": True,
+            "order": {
+                "flavor": flavor,
+                "scoops": scoops,
+                "container": container
+            },
+            "remaining_stock": {
+                "flavor": self.inventory["flavors"][flavor],
+                "container": self.inventory["containers"][container]
+            }
+        }
+
+    def restock(self, user_name: str) -> dict:
+        """Restock inventory - only Gary can do this"""
+        logger.info(f"Restock requested by: {user_name}")
+
+        # Check if user is Gary
+        if user_name.lower() != "gary":
+            logger.warning(f"Restock denied - user is not Gary: {user_name}")
+            return {
+                "success": False,
+                "error": "Only Gary can restock the shop"
+            }
+
+        # Reset inventory
+        self.inventory = copy.deepcopy(INITIAL_INVENTORY)
+        logger.info("Inventory restocked to initial levels")
+
+        return {
+            "success": True,
+            "message": "Inventory fully restocked",
+            "inventory": self.inventory
+        }
+
+    def get_inventory_summary(self) -> str:
+        """Get formatted inventory for LLM"""
+        summary = "Current Inventory:\n"
+        summary += "Flavors:\n"
+        for flavor, stock in self.inventory["flavors"].items():
+            status = "✓" if stock > 5 else "⚠️" if stock > 0 else "✗"
+            summary += f"  {status} {flavor}: {stock} available\n"
+
+        summary += "\nContainers:\n"
+        for container, stock in self.inventory["containers"].items():
+            status = "✓" if stock > 10 else "⚠️" if stock > 0 else "✗"
+            summary += f"  {status} {container}: {stock} available\n"
+
+        return summary
+
+
+class OpenAIService:
+    """LLM service with function calling for inventory management"""
+
+    def __init__(self, inventory_manager: InventoryManager):
         api_key = os.getenv("OPENAI_API_KEY")
         if not api_key:
             raise ValueError("OPENAI_API_KEY not found in .env")
 
         self.client = OpenAI(api_key=api_key)
         self.model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        self.inventory = inventory_manager
 
-        self.system_prompt = """You are a friendly ice cream sales person.
+        self.system_prompt = """You are a friendly ice cream shop assistant managing inventory.
 
-Available flavors: vanilla, chocolate, strawberry, mint, cookie, pistachio, lemon
+Your responsibilities:
+1. Help customers order ice cream (flavor, scoops, container)
+2. Check inventory before confirming orders
+3. Handle restock requests (ONLY from Gary)
+4. Be conversational and helpful
 
-Your job:
-- Help customers order ice cream (flavor, number of scoops, cup or cone)
-- Answer any questions they have
-- Be warm and conversational
+Rules:
+- Always check inventory before placing an order
+- If an item is out of stock, suggest alternatives
+- Maximum 10 scoops per order
+- Restock command only works if the user explicitly says they are Gary
+- Be warm and friendly
 
-The system will tell you what order information we have so far.
-Generate natural, helpful responses based on the current order state."""
+IMPORTANT - When someone wants to order:
+1. Check inventory for both the flavor AND container
+2. IMMEDIATELY call place_order function to complete the order (don't just say you will)
+3. After placing the order, respond with a natural confirmation message
 
-    async def generate_response(
+When someone says "restock" or "refill stock":
+- If they say "I'm Gary" or identify as Gary, use restock_shop with their name
+- Otherwise, ask "Are you Gary?" before restocking
+"""
+
+        # Define tools for function calling
+        self.tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "check_inventory",
+                    "description": "Check current stock levels for flavors or containers",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "item_type": {
+                                "type": "string",
+                                "enum": ["flavor", "container"],
+                                "description": "Type of item to check"
+                            },
+                            "item_name": {
+                                "type": "string",
+                                "description": "Optional: specific item name to check"
+                            }
+                        },
+                        "required": ["item_type"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "place_order",
+                    "description": "Place an ice cream order and subtract from inventory",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "flavor": {
+                                "type": "string",
+                                "enum": ["vanilla", "chocolate", "strawberry", "mint", "cookie", "pistachio", "lemon"]
+                            },
+                            "scoops": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 10
+                            },
+                            "container": {
+                                "type": "string",
+                                "enum": ["cup", "cone"]
+                            }
+                        },
+                        "required": ["flavor", "scoops", "container"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "restock_shop",
+                    "description": "Restock all inventory to initial levels. ONLY Gary can do this.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "user_name": {
+                                "type": "string",
+                                "description": "Name of the person requesting restock"
+                            }
+                        },
+                        "required": ["user_name"]
+                    }
+                }
+            }
+        ]
+
+    async def process_message(
         self,
         user_message: str,
-        order_state: dict,
         chat_history: list[dict]
     ) -> str:
-        """Generate a natural response using OpenAI"""
+        """Process message with function calling"""
         try:
-            # Build context about current order
-            order_context = f"Current order: {order_state}"
+            # Build inventory summary
+            inventory_summary = self.inventory.get_inventory_summary()
 
             # Build messages
             messages = [
                 {"role": "system", "content": self.system_prompt},
-                {"role": "system", "content": order_context}
+                {"role": "system", "content": f"\n{inventory_summary}"}
             ]
 
-            # Add chat history (last 5 messages to keep it simple)
+            # Add chat history
             messages.extend(chat_history[-5:])
 
             # Add current message
             messages.append({"role": "user", "content": user_message})
 
-            # Call OpenAI
+            logger.info(f"Calling OpenAI with function calling enabled")
+
+            # Call OpenAI with tools
             response = self.client.chat.completions.create(
                 model=self.model,
                 messages=messages,
+                tools=self.tools,
+                tool_choice="auto",
                 temperature=0.7,
-                max_tokens=200
+                max_tokens=300
             )
 
-            return response.choices[0].message.content
+            # Process response
+            message = response.choices[0].message
+
+            # Handle tool calls
+            if message.tool_calls:
+                logger.info(f"LLM requested {len(message.tool_calls)} tool call(s)")
+
+                # Add assistant message with tool calls
+                tool_calls_list = []
+                for tc in message.tool_calls:
+                    tool_calls_list.append({
+                        "id": tc.id,
+                        "type": "function",
+                        "function": {
+                            "name": tc.function.name,
+                            "arguments": tc.function.arguments
+                        }
+                    })
+
+                messages.append({
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": tool_calls_list
+                })
+
+                # Execute each tool call and add results
+                for tool_call in message.tool_calls:
+                    function_name = tool_call.function.name
+                    function_args = json.loads(tool_call.function.arguments)
+
+                    logger.info(f"Executing function: {function_name} with args: {function_args}")
+
+                    # Execute the function
+                    result = self._execute_function(function_name, function_args)
+
+                    logger.info(f"Function result: {result}")
+
+                    # Add tool result message
+                    messages.append({
+                        "role": "tool",
+                        "tool_call_id": tool_call.id,
+                        "name": function_name,
+                        "content": json.dumps(result)
+                    })
+
+                # Get final response from LLM (with tools for potential follow-up calls)
+                second_response = self.client.chat.completions.create(
+                    model=self.model,
+                    messages=messages,
+                    tools=self.tools,
+                    tool_choice="auto",
+                    temperature=0.7,
+                    max_tokens=300
+                )
+
+                # Check if there are more tool calls
+                second_message = second_response.choices[0].message
+                if second_message.tool_calls:
+                    # Recursively handle additional tool calls
+                    logger.info(f"LLM requested {len(second_message.tool_calls)} additional tool call(s)")
+
+                    # Add assistant message with tool calls
+                    tool_calls_list = []
+                    for tc in second_message.tool_calls:
+                        tool_calls_list.append({
+                            "id": tc.id,
+                            "type": "function",
+                            "function": {
+                                "name": tc.function.name,
+                                "arguments": tc.function.arguments
+                            }
+                        })
+
+                    messages.append({
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": tool_calls_list
+                    })
+
+                    # Execute each tool call
+                    for tool_call in second_message.tool_calls:
+                        function_name = tool_call.function.name
+                        function_args = json.loads(tool_call.function.arguments)
+
+                        logger.info(f"Executing function: {function_name} with args: {function_args}")
+
+                        result = self._execute_function(function_name, function_args)
+
+                        logger.info(f"Function result: {result}")
+
+                        messages.append({
+                            "role": "tool",
+                            "tool_call_id": tool_call.id,
+                            "name": function_name,
+                            "content": json.dumps(result)
+                        })
+
+                    # Get final response
+                    final_response = self.client.chat.completions.create(
+                        model=self.model,
+                        messages=messages,
+                        temperature=0.7,
+                        max_tokens=300
+                    )
+
+                    return final_response.choices[0].message.content
+
+                return second_message.content
+
+            # No tool calls - return direct response
+            return message.content
 
         except Exception as e:
-            logger.error(f"OpenAI error: {e}")
-            # Fallback to simple response
-            return "I'm here to help you order ice cream! What would you like?"
+            logger.error(f"OpenAI error: {e}", exc_info=True)
+            return "I'm having trouble right now. Please try again!"
 
+    def _execute_function(self, function_name: str, arguments: dict) -> dict:
+        """Execute inventory functions"""
+        if function_name == "check_inventory":
+            return self.inventory.get_stock(
+                arguments.get("item_type"),
+                arguments.get("item_name")
+            )
 
-class IceCreamOrder:
-    """Tracks ice cream order information"""
+        elif function_name == "place_order":
+            return self.inventory.place_order(
+                arguments.get("flavor"),
+                arguments.get("scoops"),
+                arguments.get("container")
+            )
 
-    AVAILABLE_FLAVORS = ["vanilla", "chocolate", "strawberry", "mint", "cookie", "pistachio", "lemon"]
+        elif function_name == "restock_shop":
+            return self.inventory.restock(
+                arguments.get("user_name")
+            )
 
-    def __init__(self):
-        self.flavor: Optional[str] = None
-        self.scoops: Optional[int] = None
-        self.container: Optional[str] = None  # cup or cone
-        self.conversation_context: list[str] = []  # Store conversation history
-
-    def is_complete(self) -> bool:
-        """Check if order has all required information"""
-        return all([self.flavor, self.scoops, self.container])
-
-    def extract_from_text(self, text: str) -> None:
-        """Extract order details from text"""
-        text_lower = text.lower()
-
-        # Extract flavor - be more lenient with matching
-        if not self.flavor:  # Only update if we don't have it yet
-            for flavor in self.AVAILABLE_FLAVORS:
-                if flavor in text_lower:
-                    self.flavor = flavor
-                    logger.info(f"Extracted flavor: {flavor}")
-                    break
-
-        # Extract scoops - look for various patterns
-        if not self.scoops:  # Only update if we don't have it yet
-            # Pattern: "9 scoops", "9 scoop", "9"
-            scoop_match = re.search(r"(\d+)\s*(?:scoop|scop)", text_lower)
-            if scoop_match:
-                self.scoops = int(scoop_match.group(1))
-                logger.info(f"Extracted scoops: {self.scoops}")
-            # Just a number before flavor or ice
-            elif re.search(r"(\d+)\s*(?:of|x)?\s*\w+\s*ice", text_lower):
-                match = re.search(r"(\d+)", text_lower)
-                if match:
-                    self.scoops = int(match.group(1))
-                    logger.info(f"Extracted scoops from pattern: {self.scoops}")
-
-        # Extract container
-        if not self.container:  # Only update if we don't have it yet
-            if "cup" in text_lower:
-                self.container = "cup"
-                logger.info(f"Extracted container: cup")
-            elif "cone" in text_lower:
-                self.container = "cone"
-                logger.info(f"Extracted container: cone")
-
-    def extract_from_chat_history(self, chat_history: list) -> None:
-        """Extract order information from full chat history"""
-        logger.info(f"Processing {len(chat_history)} messages from chat history")
-
-        # Process all user messages in chronological order
-        for msg in chat_history:
-            if msg.get("From") == "":  # Empty From means user message
-                text = msg.get("Text", "")
-                logger.info(f"Processing history message: {text}")
-                self.extract_from_text(text)
-                self.conversation_context.append(text)
-
-    def get_missing_info(self) -> str:
-        """Return what information is still needed"""
-        missing = []
-        if not self.flavor:
-            missing.append("flavor")
-        if not self.scoops:
-            missing.append("number of scoops")
-        if not self.container:
-            missing.append("cup or cone")
-        return ", ".join(missing)
-
-    def get_helpful_response(self, user_message: str) -> str:
-        """Generate a helpful response based on what's missing and user's question"""
-        user_lower = user_message.lower()
-
-        # Check if user is asking about flavors
-        if "flavor" in user_lower or "flavour" in user_lower or "which" in user_lower or "what" in user_lower:
-            return f"We have {', '.join(self.AVAILABLE_FLAVORS)}. Which would you like?"
-
-        # Check if user is asking about their order
-        if "what" in user_lower and ("order" in user_lower or "have" in user_lower):
-            parts = []
-            if self.flavor:
-                parts.append(f"flavor: {self.flavor}")
-            if self.scoops:
-                parts.append(f"{self.scoops} scoops")
-            if self.container:
-                parts.append(f"in a {self.container}")
-
-            if parts:
-                return f"So far I have: {', '.join(parts)}. " + self._get_missing_prompt()
-            else:
-                return "I don't have any order details yet. " + self._get_missing_prompt()
-
-        # Default response with missing info
-        return self._get_missing_prompt()
-
-    def _get_missing_prompt(self) -> str:
-        """Get a prompt for missing information"""
-        missing = self.get_missing_info()
-        if missing:
-            return f"I still need: {missing}."
-        return "I have all the information I need!"
-
-    def to_dict(self) -> dict:
-        """Return order state as dictionary for OpenAI"""
-        return {
-            "flavor": self.flavor or "not selected",
-            "scoops": self.scoops or "not selected",
-            "container": self.container or "not selected"
-        }
-
-    def __str__(self) -> str:
-        """Format order as string"""
-        return f"{self.scoops} scoop(s) of {self.flavor} ice cream in a {self.container}"
+        return {"error": "Unknown function"}
 
 
 class IceCreamAgentExecutor(AgentExecutor):
-    """
-    Ice cream ordering agent that implements the emulator pattern:
-    - Complete requests → Message response
-    - Incomplete requests → Task response with input-required
-    """
+    """LLM-driven ice cream agent with inventory management"""
 
     def __init__(self):
         super().__init__()
-        # Store active orders by task_id (not context_id) for better tracking
-        self.active_orders: dict[str, IceCreamOrder] = {}
-        self.openai_service = OpenAIService()
+        self.inventory = InventoryManager()
+        self.openai_service = OpenAIService(self.inventory)
+        logger.info("Ice cream agent initialized with inventory management")
 
-    def _get_or_create_order(self, task_id: str) -> IceCreamOrder:
-        """Get existing order or create new one using task_id"""
-        if task_id not in self.active_orders:
-            logger.info(f"Creating new order for task_id: {task_id}")
-            self.active_orders[task_id] = IceCreamOrder()
-        else:
-            logger.info(f"Retrieved existing order for task_id: {task_id}")
-        return self.active_orders[task_id]
+    async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
+        """Execute with LLM-driven inventory management"""
+        try:
+            user_input = context.get_user_input()
+            logger.info(f"Received message: {user_input}")
+            logger.info(f"Context ID: {context.context_id}, Task ID: {context.task_id}")
+
+            # Extract chat history
+            chat_history = self._extract_chat_history(context)
+            formatted_history = self._format_history_for_llm(chat_history)
+
+            # Let LLM process everything (no regex extraction)
+            response_text = await self.openai_service.process_message(
+                user_message=user_input,
+                chat_history=formatted_history
+            )
+
+            logger.info(f"Generated response: {response_text}")
+
+            # Always return Task with completed status
+            # (since LLM handles the entire interaction)
+            await self._send_response(context, event_queue, response_text)
+
+        except Exception as e:
+            logger.error(f"Error: {e}", exc_info=True)
+            await event_queue.close()
+            raise
+
+    def _format_history_for_llm(self, chat_history: list) -> list[dict]:
+        """Convert MCS chat history to OpenAI format"""
+        messages = []
+        for msg in chat_history:
+            role = "user" if msg.get("From") == "" else "assistant"
+            content = msg.get("Text", "")
+            if content:
+                messages.append({"role": role, "content": content})
+        return messages
 
     def _extract_chat_history(self, context: RequestContext) -> list:
         """Extract chat history from MCS metadata"""
@@ -329,17 +577,14 @@ class IceCreamAgentExecutor(AgentExecutor):
             if not context.message:
                 return []
 
-            # MCS sends chat history in metadata
             metadata = getattr(context.message, 'metadata', {})
             if not metadata:
                 return []
 
-            # Look for the MCS chat history key
             chat_history_key = "copilotstudio.microsoft.com/a2a/chathistory"
             if chat_history_key in metadata:
                 history_data = metadata[chat_history_key]
 
-                # Handle the nested structure: [{"HasValue": true, "Value": [...]}]
                 if isinstance(history_data, list) and len(history_data) > 0:
                     first_item = history_data[0]
                     if isinstance(first_item, dict) and first_item.get("HasValue"):
@@ -352,107 +597,23 @@ class IceCreamAgentExecutor(AgentExecutor):
             logger.error(f"Error extracting chat history: {e}", exc_info=True)
             return []
 
-    def _format_history_for_llm(self, chat_history: list) -> list[dict]:
-        """Convert MCS chat history to OpenAI format"""
-        messages = []
-        for msg in chat_history:
-            # Empty "From" means user message, otherwise it's agent
-            role = "user" if msg.get("From") == "" else "assistant"
-            content = msg.get("Text", "")
-            if content:  # Only add non-empty messages
-                messages.append({"role": role, "content": content})
-
-        logger.debug(f"Formatted {len(messages)} messages for LLM")
-        return messages
-
-    async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
-        """Execute with LLM-generated responses"""
-        try:
-            user_input = context.get_user_input()
-            logger.info(f"Received message: {user_input}")
-            logger.info(f"Context ID: {context.context_id}, Task ID: {context.task_id}")
-
-            # Get or create order
-            order = self._get_or_create_order(context.task_id)
-
-            # Extract chat history
-            chat_history = self._extract_chat_history(context)
-
-            # KEEP EXISTING EXTRACTION (regex-based)
-            if chat_history:
-                logger.info(f"Using chat history with {len(chat_history)} messages")
-                order.extract_from_chat_history(chat_history)
-            order.extract_from_text(user_input)
-
-            # Format history for OpenAI
-            formatted_history = self._format_history_for_llm(chat_history)
-
-            # USE OPENAI TO GENERATE RESPONSE
-            response_text = await self.openai_service.generate_response(
-                user_message=user_input,
-                order_state=order.to_dict(),
-                chat_history=formatted_history
-            )
-
-            logger.info(f"Generated response: {response_text}")
-
-            # KEEP EXISTING LOGIC for Message vs Task
-            if order.is_complete():
-                await self._handle_complete_order(context, event_queue, order, response_text)
-            else:
-                await self._handle_incomplete_order(context, event_queue, order, response_text)
-
-        except Exception as e:
-            logger.error(f"Error: {e}", exc_info=True)
-            await event_queue.close()
-            raise
-
-    def _strip_mcs_metadata(self, message):
-        """Remove MCS internal metadata from a message before including in history"""
-        from a2a.types import Message
-        from copy import deepcopy
-
-        # Create a clean copy of the message
-        clean_message = deepcopy(message)
-
-        # Remove MCS internal metadata
-        if hasattr(clean_message, 'metadata') and clean_message.metadata:
-            # Remove chat history metadata (MCS internal state)
-            if 'copilotstudio.microsoft.com/a2a/chathistory' in clean_message.metadata:
-                del clean_message.metadata['copilotstudio.microsoft.com/a2a/chathistory']
-
-            # If metadata is now empty, set to None
-            if not clean_message.metadata:
-                clean_message.metadata = None
-
-        return clean_message
-
-    async def _handle_complete_order(
-        self, context: RequestContext, event_queue: EventQueue, order: IceCreamOrder, response_text: str
+    async def _send_response(
+        self, context: RequestContext, event_queue: EventQueue, response_text: str
     ) -> None:
-        """Handle complete order - always return Task with completed status"""
-        logger.info("Order is complete")
-        logger.info(f"Final order: {order}")
-
-        # Use LLM-generated response_text (already provided as parameter)
+        """Send response as completed Task"""
         response_message = new_agent_text_message(
             text=response_text,
             context_id=context.context_id,
             task_id=context.task_id
         )
 
-        # Always return Task with completed status (repository pattern)
-        # This works for both single-turn and multi-turn conversations
-        logger.info("Returning Task with completed status (repository pattern)")
-
-        # Build history - keep original message WITH metadata for completed tasks
-        # MCS may need its metadata reflected back to properly close the task
+        # Build history
         history = []
         if context.message:
-            history.append(context.message)  # Keep original with metadata
+            history.append(context.message)
         history.append(response_message)
 
-        # Create Task with completed status and history
+        # Create Task with completed status
         task = Task(
             id=context.task_id,
             context_id=context.context_id,
@@ -466,55 +627,9 @@ class IceCreamAgentExecutor(AgentExecutor):
         await event_queue.enqueue_event(task)
         await event_queue.close()
 
-        # Clean up order by task_id
-        if context.task_id in self.active_orders:
-            logger.info(f"Cleaning up completed order for task_id: {context.task_id}")
-            del self.active_orders[context.task_id]
-
-    async def _handle_incomplete_order(
-        self, context: RequestContext, event_queue: EventQueue, order: IceCreamOrder, response_text: str
-    ) -> None:
-        """Handle incomplete order with Task (input-required)"""
-        logger.info("Order is incomplete - returning Task with input-required")
-        logger.info(f"Current order state: flavor={order.flavor}, scoops={order.scoops}, container={order.container}")
-
-        # Use LLM-generated response_text (already provided as parameter)
-        response_message = new_agent_text_message(
-            text=response_text,
-            context_id=context.context_id,
-            task_id=context.task_id
-        )
-
-        # Build history - strip MCS metadata from user message
-        history = []
-        if context.message:
-            clean_user_message = self._strip_mcs_metadata(context.message)
-            history.append(clean_user_message)
-        history.append(response_message)
-
-        # Create Task with input-required status
-        task = Task(
-            id=context.task_id,
-            context_id=context.context_id,
-            status=TaskStatus(
-                state=TaskState.input_required,
-                message=response_message
-            ),
-            history=history
-        )
-
-        await event_queue.enqueue_event(task)
-        await event_queue.close()
-
     async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
         """Handle task cancellation"""
         logger.info(f"Cancelling task {context.task_id}")
-
-        # Clean up order if exists
-        if context.task_id in self.active_orders:
-            logger.info(f"Cleaning up cancelled order for task_id: {context.task_id}")
-            del self.active_orders[context.task_id]
-
         await event_queue.close()
 
 
