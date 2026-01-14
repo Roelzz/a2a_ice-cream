@@ -28,7 +28,11 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
+from starlette.authentication import AuthenticationBackend, AuthCredentials, SimpleUser
+from starlette.middleware.authentication import AuthenticationMiddleware
 import json
+import jwt
+from jwt import PyJWKClient
 
 # Load environment variables
 load_dotenv()
@@ -120,6 +124,215 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
         logger.info("=" * 80)
 
         return response
+
+
+class AzureADUser(SimpleUser):
+    """Authenticated user from Azure AD JWT token"""
+
+    def __init__(self, name: str, email: str, oid: str, claims: dict):
+        super().__init__(name)
+        self.email = email
+        self.oid = oid  # Object ID (unique user identifier)
+        self.claims = claims  # Full JWT claims
+
+    @property
+    def display_name(self) -> str:
+        """Get user's display name from claims"""
+        # Try different claim fields in order of preference
+        return (
+            self.claims.get("name") or
+            self.claims.get("preferred_username") or
+            self.claims.get("email") or
+            self.username
+        )
+
+
+class AzureADAuthBackend(AuthenticationBackend):
+    """Azure AD JWT token validation backend"""
+
+    def __init__(self):
+        self.tenant_id = os.getenv("AZURE_AD_TENANT_ID")
+        self.client_id = os.getenv("AZURE_AD_CLIENT_ID")
+
+        # Support multiple audiences (comma-separated)
+        audience_str = os.getenv("AZURE_AD_AUDIENCE", self.client_id)
+        if "," in audience_str:
+            self.audience = [aud.strip() for aud in audience_str.split(",")]
+        else:
+            self.audience = audience_str
+
+        # Support multiple issuers (comma-separated) for v1.0 and v2.0 tokens
+        issuer_str = os.getenv(
+            "AZURE_AD_ISSUER",
+            f"https://login.microsoftonline.com/{self.tenant_id}/v2.0"
+        )
+        if "," in issuer_str:
+            self.issuer = [iss.strip() for iss in issuer_str.split(",")]
+        else:
+            self.issuer = issuer_str
+
+        # Validate configuration
+        if not self.tenant_id or not self.client_id:
+            raise ValueError(
+                "AZURE_AD_TENANT_ID and AZURE_AD_CLIENT_ID required when AUTH_MODE=microsoft"
+            )
+
+        # JWKS URL for Azure AD public keys
+        self.jwks_url = f"https://login.microsoftonline.com/{self.tenant_id}/discovery/v2.0/keys"
+        self.jwks_client = PyJWKClient(self.jwks_url)
+
+        logger.info(f"Azure AD Auth configured:")
+        logger.info(f"  Tenant ID: {self.tenant_id}")
+        logger.info(f"  Client ID: {self.client_id}")
+        logger.info(f"  Audience: {self.audience}")
+        logger.info(f"  Issuer: {self.issuer}")
+        logger.info(f"  JWKS URL: {self.jwks_url}")
+
+    async def authenticate(self, request):
+        """Authenticate request using Azure AD JWT token or MCS headers"""
+
+        # Skip authentication for health check endpoint
+        if request.url.path == "/health":
+            return None
+
+        # Method 1: Try OAuth Authorization header (standard approach)
+        auth_header = request.headers.get("Authorization")
+        if auth_header:
+            # Extract Bearer token
+            parts = auth_header.split()
+            if len(parts) == 2 and parts[0].lower() == "bearer":
+                return await self._authenticate_jwt(parts[1])
+            else:
+                logger.warning(f"Invalid Authorization header format: {auth_header[:50]}")
+
+        # Method 2: Try Microsoft Copilot Studio headers (MCS through API Management)
+        mcs_principal_id = request.headers.get("x-ms-client-principal-id")
+        mcs_tenant_id = request.headers.get("x-ms-client-tenant-id")
+
+        if mcs_principal_id and mcs_tenant_id:
+            # Verify tenant matches
+            if mcs_tenant_id == self.tenant_id:
+                return await self._authenticate_mcs_headers(request, mcs_principal_id, mcs_tenant_id)
+            else:
+                logger.warning(f"MCS tenant mismatch. Expected: {self.tenant_id}, Got: {mcs_tenant_id}")
+
+        # No valid authentication found
+        logger.warning("No valid authentication found (no OAuth token or MCS headers)")
+        return None
+
+    async def _authenticate_mcs_headers(self, request, principal_id, tenant_id):
+        """Authenticate using Microsoft Copilot Studio headers"""
+        try:
+            # Extract user information from MCS headers
+            object_id = request.headers.get("x-ms-client-object-id", principal_id)
+            agent_name = request.headers.get("x-ms-entra-agent-name", "Unknown Agent")
+
+            # Create user from MCS headers (no email available in headers)
+            user = AzureADUser(
+                name=agent_name,
+                email=f"{principal_id}@mcs",  # Placeholder email
+                oid=object_id,
+                claims={
+                    "oid": object_id,
+                    "tid": tenant_id,
+                    "source": "mcs-headers",
+                    "x-ms-client-principal-id": principal_id,
+                    "x-ms-entra-agent-name": agent_name
+                }
+            )
+
+            logger.info(f"Authenticated via MCS headers: {agent_name} (principal: {principal_id})")
+            logger.debug(f"MCS authentication - Tenant: {tenant_id}, Object ID: {object_id}")
+
+            return AuthCredentials(["authenticated", "mcs"]), user
+
+        except Exception as e:
+            logger.error(f"Error authenticating MCS headers: {e}", exc_info=True)
+            return None
+
+    async def _authenticate_jwt(self, token):
+        """Authenticate using JWT token"""
+        try:
+            # Get signing key from JWKS
+            signing_key = self.jwks_client.get_signing_key_from_jwt(token)
+
+            # Decode and validate JWT
+            claims = jwt.decode(
+                token,
+                signing_key.key,
+                algorithms=["RS256"],
+                audience=self.audience,
+                issuer=self.issuer,
+                options={
+                    "verify_signature": True,
+                    "verify_exp": True,
+                    "verify_aud": True,
+                    "verify_iss": True,
+                }
+            )
+
+            # Extract user information
+            name = claims.get("name", claims.get("preferred_username", "Unknown"))
+            email = claims.get("email", claims.get("preferred_username", ""))
+            oid = claims.get("oid", claims.get("sub", ""))
+
+            user = AzureADUser(
+                name=name,
+                email=email,
+                oid=oid,
+                claims=claims
+            )
+
+            logger.info(f"Successfully authenticated via JWT: {user.display_name} ({user.email})")
+            logger.debug(f"JWT claims: {claims}")
+
+            return AuthCredentials(["authenticated"]), user
+
+        except jwt.ExpiredSignatureError:
+            logger.warning("JWT token expired")
+            return None
+        except jwt.InvalidAudienceError:
+            logger.warning(f"Invalid audience. Expected: {self.audience}")
+            return None
+        except jwt.InvalidIssuerError:
+            logger.warning(f"Invalid issuer. Expected: {self.issuer}")
+            return None
+        except jwt.InvalidTokenError as e:
+            logger.warning(f"Invalid JWT token: {e}")
+            return None
+        except Exception as e:
+            logger.error(f"Error validating JWT: {e}", exc_info=True)
+            return None
+
+
+class AzureADAuthMiddleware(BaseHTTPMiddleware):
+    """Middleware that enforces Azure AD authentication and returns 401 on failure"""
+
+    async def dispatch(self, request: Request, call_next):
+        auth_mode = os.getenv("AUTH_MODE", "no-auth")
+
+        # Skip authentication if not in microsoft mode
+        if auth_mode != "microsoft":
+            return await call_next(request)
+
+        # Skip authentication for health check
+        if request.url.path == "/health":
+            return await call_next(request)
+
+        # Check if user was authenticated by AuthenticationMiddleware
+        if not hasattr(request, "user") or not request.user.is_authenticated:
+            logger.warning(f"Unauthorized request to {request.url.path}")
+            return JSONResponse(
+                status_code=401,
+                content={
+                    "error": "Unauthorized",
+                    "message": "Valid Azure AD authentication required. Please provide a valid JWT token in the Authorization header.",
+                    "auth_mode": "microsoft"
+                }
+            )
+
+        # User is authenticated, proceed
+        return await call_next(request)
 
 
 # Initial inventory configuration
@@ -540,6 +753,14 @@ class IceCreamAgentExecutor(AgentExecutor):
             logger.info(f"Received message: {user_input}")
             logger.info(f"Context ID: {context.context_id}, Task ID: {context.task_id}")
 
+            # Log authenticated user if available (for audit trail)
+            if context.call_context and hasattr(context.call_context, 'user'):
+                user = context.call_context.user
+                if hasattr(user, 'display_name'):
+                    logger.info(f"Authenticated user: {user.display_name}")
+                elif hasattr(user, 'username'):
+                    logger.info(f"Authenticated user: {user.username}")
+
             # Extract chat history
             chat_history = self._extract_chat_history(context)
             formatted_history = self._format_history_for_llm(chat_history)
@@ -673,6 +894,18 @@ server = A2AStarletteApplication(
 # Build ASGI application
 app = server.build()
 
+# Add authentication middleware (BEFORE request logging)
+# Note: Middleware runs in LIFO order (last added runs first)
+auth_mode = os.getenv("AUTH_MODE", "no-auth")
+if auth_mode == "microsoft":
+    logger.info("Enabling Azure AD authentication")
+    # Add our enforcement middleware FIRST (runs last, after auth is set)
+    app.add_middleware(AzureADAuthMiddleware)
+    # Add Starlette AuthenticationMiddleware SECOND (runs first, sets request.user)
+    app.add_middleware(AuthenticationMiddleware, backend=AzureADAuthBackend())
+else:
+    logger.info("Running in no-auth mode (authentication disabled)")
+
 # Add request logging middleware for MCS debugging
 app.add_middleware(RequestLoggingMiddleware)
 
@@ -682,7 +915,8 @@ async def health_check(request):
     return JSONResponse({
         "status": "healthy",
         "service": "ice-cream-agent",
-        "version": "1.0.0"
+        "version": "1.0.0",
+        "auth_mode": os.getenv("AUTH_MODE", "no-auth")
     })
 
 app.add_route("/health", health_check, methods=["GET"])

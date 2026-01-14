@@ -31,6 +31,10 @@ uv.lock
 IMPROVEMENTS.md
 ANALYSIS_SUMMARY.md
 
+# Backup files
+*.bak
+*.bak[0-9]
+
 # Claude
 .claude/
 
