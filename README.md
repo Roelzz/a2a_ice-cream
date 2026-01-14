@@ -1,50 +1,171 @@
-# A2A Ice Cream Agent - LLM-Powered Conversational AI
+# 🍦 A2A Ice Cream Agent
 
-This agent implements the **emulator pattern** for Microsoft Copilot Studio compatibility with **OpenAI-powered natural conversation**:
-- Returns **Task objects with completed status** for complete requests
-- Returns **Task objects with input-required** for incomplete requests
-- Uses **OpenAI LLM** to generate natural, conversational responses
-- Handles **any questions** beyond hardcoded logic
+<p align="center">
+  <img src="Agent_eating_icecream.png" alt="AI Agent enjoying ice cream" width="400"/>
+</p>
+
+**Learn A2A (Agent-to-Agent) protocol and OpenAI function calling through a practical ice cream shop agent.**
+
+Not just another chatbot - this is an intelligent agent that **thinks, decides, and acts**. Watch as OpenAI function calling transforms natural conversation into mock inventory operations, all while maintaining Microsoft Copilot Studio compatibility.
+
+**💬 Like it? Have questions? Don't like something? Let me know in the comments or [reach out on LinkedIn](https://www.linkedin.com/in/rrschenk/)!**
+
+---
+
+### Perfect for Learning AND Testing
+
+🧠 **LLM-Driven Intelligence**
+OpenAI function calling enables the agent to check inventory, place orders, and manage restocking - all through natural conversation without hardcoded logic. Uses mock in-memory inventory for safe experimentation.
+
+🔌 **A2A Protocol Integration**
+Full implementation of the [A2A protocol](https://github.com/a2aproject/A2A) with proven Microsoft Copilot Studio compatibility. Includes complete setup guide and troubleshooting.
+
+🛠️ **Learn Production Patterns**
+Enterprise authentication (Azure AD), comprehensive logging, error handling, and deployment patterns. See how production agents work without the production complexity.
+
+---
+
+## Quick Start
+
+### Fork and Run in 3 Minutes
+
+**Prerequisites:** Python 3.11+, [uv](https://github.com/astral-sh/uv) package manager, OpenAI API key
+
+1. **Fork this repository** (click the Fork button on GitHub)
+
+2. **Clone and navigate:**
+   ```bash
+   git clone https://github.com/roelzz/a2a_ice-cream.git
+   cd a2a_ice-cream
+   ```
+
+3. **Install dependencies:**
+   ```bash
+   uv sync
+   ```
+
+4. **Configure:**
+   ```bash
+   cp .env.example .env
+   # Edit .env and add your OPENAI_API_KEY
+   ```
+
+5. **Run:**
+   ```bash
+   uv run agent.py
+   ```
+
+🎉 **That's it!** Your agent is running at `http://localhost:2009`
+
+Test it: `curl http://localhost:2009/health`
+
+👉 See [Installation](#installation) below for detailed setup, or jump to [Configuration](#configuration) for all options.
+
+---
+
+## Table of Contents
+
+- [Key Features](#key-features)
+- [What Makes This Special](#what-makes-this-special)
+- [Architecture](#architecture)
+- [Installation](#installation)
+- [Configuration](#configuration)
+- [Authentication](#authentication)
+- [Usage Examples](#usage-examples)
+- [LLM System Prompt](#llm-system-prompt)
+- [Decision Logic](#decision-logic)
+- [Testing](#testing)
+- [Microsoft Copilot Studio Integration](#microsoft-copilot-studio-integration)
+- [Troubleshooting](#troubleshooting)
+- [References](#references)
+
+---
 
 ## Key Features
 
-- ✅ **LLM-Powered Responses**: Natural conversation using OpenAI GPT-4o-mini
-- ✅ **Smart Order Extraction**: Regex-based extraction for reliability
-- ✅ **Flexible Conversations**: Answers questions about flavors, menu, anything
-- ✅ **Multi-turn Support**: Maintains context across conversation
-- ✅ **MCS Compatible**: Confirmed by Copilot Studio PM
-- ✅ **Full Chat History**: Integrates with MCS conversation tracking
-- ✅ **Graceful Fallback**: Works even if OpenAI API fails
+🤖 **OpenAI Function Calling** - LLM intelligently decides when to check inventory, place orders, or restock based on natural conversation
+
+📦 **Mock Inventory Management** - Tracks stock levels in-memory, validates orders, and handles restocking with proper auth (only Gary can restock!)
+
+💬 **Natural Conversations** - Handles any question gracefully while guiding users to complete orders
+
+🔄 **Multi-Turn Context** - Maintains conversation state across turns with full MCS chat history integration
+
+🔐 **Enterprise Auth** - Dual authentication: Azure AD OAuth 2.0 JWT tokens + Microsoft Copilot Studio headers
+
+🛡️ **Production Ready** - Comprehensive logging, error handling, graceful degradation if OpenAI fails
+
+---
+
+## What Makes This Special
+
+### Why This Architecture Matters
+
+This agent demonstrates **production-grade LLM architecture** where the model actively participates as digital worker and can make its own decisions within its own boundaries - using mock data so you can learn safely:
+
+**🧠 Intelligence + Reliability**
+- **LLM decides** what actions to take (check inventory, place order, restock)
+- **Function calling ensures** those actions execute reliably
+- **Mock inventory state** is managed separately from conversation (in-memory, safe to experiment)
+
+This hybrid approach combines:
+- **Flexibility** - Handles unexpected questions naturally
+- **Reliability** - Critical operations (inventory management) are deterministic
+- **Scalability** - Pattern extends to any domain (e.g., booking systems, data lookup, workflows)
+
+**🏢 Production-Ready Patterns**
+- **Enterprise auth** with dual method support (OAuth + MCS headers)
+- **Comprehensive logging** at multiple levels (DEBUG, INFO, WARNING)
+- **Error handling** that degrades gracefully
+- **Real integration** with Microsoft Copilot Studio (A2A protocol)
+
+**📚 Learn by Doing**
+- See how **function calling** works with real code
+- Understand **A2A protocol** patterns for MCS
+- Explore **authentication flows** for enterprise deployment
+- Study **state management** in conversational AI
+- Experiment safely with **mock inventory** - no production concerns
+
+This isn't just "how to call an API" - it's a complete pattern for building production agents that you can learn from and test.
+
+---
 
 ## Architecture
 
-```
-User Input → Regex Extraction → Order State
-               ↓
-         OpenAI LLM (Response Generation)
-               ↓
-         Natural Response Text
-               ↓
-         A2A Protocol (Message/Task)
+```mermaid
+graph TD
+    A[User Input] --> B[OpenAI LLM with Function Calling]
+    B --> C[check_inventory]
+    B --> D[place_order]
+    B --> E[restock_shop]
+    C --> F[Inventory Manager<br/>In-Memory Mock State]
+    D --> F
+    E --> F
+    F --> G[Natural Response + Updated State]
+    G --> H[A2A Protocol<br/>Task with completed status]
 ```
 
-The agent keeps the proven regex extraction for order details (flavor, scoops, container) while using OpenAI to generate intelligent, conversational responses that can handle any user question.
+The LLM **decides** which functions to call based on the conversation. Functions execute reliably against mock inventory state (in-memory). This pattern scales to any domain requiring intelligent decision-making plus reliable actions.
 
 ## Installation
 
-### 1. Install Dependencies
+### 1. Install uv Package Manager
+
+If you don't have [uv](https://github.com/astral-sh/uv) installed:
 
 ```bash
-# Install uv (if not already installed)
 curl -LsSf https://astral.sh/uv/install.sh | sh
-
-# Create virtual environment and install dependencies
-uv venv
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-uv pip install -e .
 ```
 
-### 2. Configure Environment
+### 2. Install Dependencies
+
+```bash
+uv sync
+```
+
+This creates a virtual environment and installs all dependencies automatically.
+
+### 3. Configure Environment
 
 Copy `.env.example` to `.env` and add your OpenAI API key:
 
@@ -62,15 +183,15 @@ OPENAI_MODEL=gpt-4o-mini
 
 Get your API key from: https://platform.openai.com/api-keys
 
-### 3. Run the Agent
+### 4. Run the Agent
 
 ```bash
-python agent.py
+uv run agent.py
 ```
 
-Or with uvicorn:
+Or with uvicorn for more control:
 ```bash
-uvicorn agent:app --host 0.0.0.0 --port 2009
+uv run uvicorn agent:app --host 0.0.0.0 --port 2009
 ```
 
 ## Configuration
@@ -89,7 +210,7 @@ Configuration is managed via the `.env` file. Copy `.env.example` to `.env` and 
 
 ### OpenAI Configuration
 
-#### Models
+#### Models (examples that work, but feel free to choose which one you like)
 
 - **gpt-4o-mini** (default): Fast, cost-effective, recommended for production
 - **gpt-4o**: More capable but more expensive
@@ -155,9 +276,82 @@ LOG_LEVEL=WARNING
 python agent.py
 ```
 
+## Authentication
+
+### Quick Overview
+
+The agent supports two authentication modes:
+
+| Mode | Description | Use Case |
+|------|-------------|----------|
+| `no-auth` (default) | No authentication | Local development, testing |
+| `microsoft` | Azure AD with dual auth support | Production, MCS integration |
+
+**Dual Authentication Support:**
+1. **OAuth 2.0 JWT** - For direct API calls (Azure CLI, Postman, testing)
+2. **OAuth 2.0 with Copilot studio Headers** - For Microsoft Copilot Studio A2A calls through API Management
+
+Both methods are automatically supported when `AUTH_MODE=microsoft`.
+
+### Quick Setup (Development)
+
+Already running! The agent defaults to `no-auth` mode for local development:
+
+```bash
+# In .env
+AUTH_MODE=no-auth
+```
+
+### Enterprise Setup (Azure AD)
+
+For production deployment with Microsoft Copilot Studio:
+
+1. **Register app in Azure AD** (get tenant ID and client ID)
+2. **Configure `.env`:**
+   ```bash
+   AUTH_MODE=microsoft
+   AZURE_AD_TENANT_ID=your-tenant-id
+   AZURE_AD_CLIENT_ID=your-client-id
+   AZURE_AD_AUDIENCE=your-client-id
+   AZURE_AD_ISSUER=https://login.microsoftonline.com/{tenant-id}/v2.0
+   ```
+3. **Run:** Agent automatically supports both OAuth JWT and MCS headers
+
+**📖 Complete Guide:** See [AUTHENTICATION.md](./AUTHENTICATION.md) for:
+- Step-by-step Azure AD setup
+- Custom connector configuration for MCS
+- OAuth token testing
+- Troubleshooting common issues
+- Security best practices
+
+---
+
 ## Usage Examples
 
-### Example 1: Complete Request → Completed Task
+### Function Calling in Action
+
+**User:** "What flavors do you have?"
+
+**LLM Decision:** Calls `check_inventory("flavor")` to get real-time stock
+
+**Response:** "We have vanilla (20 available), chocolate (15 available), strawberry (12 available)..."
+
+### Complete Order Flow
+
+**User:** "I want 2 scoops of mint in a cup"
+
+**LLM Actions:**
+1. Calls `check_inventory("flavor", "mint")` → 18 available ✓
+2. Calls `check_inventory("container", "cup")` → 50 available ✓
+3. Calls `place_order("mint", 2, "cup")` → Order placed, inventory updated
+
+**Response:** "Perfect! I've placed your order for 2 scoops of mint ice cream in a cup. Enjoy! 🍦"
+
+---
+
+## Example Requests
+
+### Example 1: Simple Order
 
 **Request:**
 ```bash
@@ -192,166 +386,70 @@ curl -X POST http://localhost:2009 \
         "role": "agent",
         "parts": [{
           "kind": "text",
-          "text": "Perfect! I've got your order for 2 scoops of mint ice cream in a cup. That sounds delicious! Enjoy your ice cream! 🍦"
-        }],
-        "messageId": "msg-response-1",
-        "kind": "message"
+          "text": "Perfect! I've placed your order for 2 scoops of mint ice cream in a cup. Enjoy! 🍦"
+        }]
       }
-    },
-    "history": [...]
+    }
   }
 }
 ```
 
-**Note:** The LLM generates natural, friendly responses instead of templates.
+### Example 2: Multi-Turn Conversation
 
-### Example 2: Question Handling → Task with Input-Required
-
-**Request:**
-```bash
-curl -X POST http://localhost:2009 \
-  -H "Content-Type: application/json" \
-  -d '{
-    "jsonrpc": "2.0",
-    "id": "2",
-    "method": "message/send",
-    "params": {
-      "message": {
-        "role": "user",
-        "parts": [{"kind": "text", "text": "What flavors do you have?"}],
-        "messageId": "msg-2"
-      }
-    }
-  }'
-```
-
-**Response:**
-The LLM generates a natural response listing available flavors:
-```
-"We have some wonderful flavors available! You can choose from vanilla, chocolate, strawberry, mint, cookie dough, pistachio, and lemon. Which one sounds good to you? 😊"
-```
-
-### Example 3: Multi-Turn Conversation
-
-**Flow:**
 1. **User:** "hi"
-   - **Agent:** "Hello! Welcome to our ice cream shop! I'd be happy to help you order some delicious ice cream. What flavor would you like?"
+   **Agent:** "Hello! Welcome! What flavor would you like?"
 
 2. **User:** "strawberry please"
-   - **Agent:** "Great choice! Strawberry is delicious. How many scoops would you like?"
+   **Agent:** *[Checks inventory]* "Great! Strawberry is available. How many scoops?"
 
 3. **User:** "3 scoops"
-   - **Agent:** "Perfect! 3 scoops of strawberry coming up. Would you like that in a cup or a cone?"
+   **Agent:** "Perfect! Cup or cone?"
 
-4. **User:** "in a cup"
-   - **Agent:** "Excellent! I've got your order for 3 scoops of strawberry ice cream in a cup. Enjoy! 🍓"
+4. **User:** "cup"
+   **Agent:** *[Places order]* "Excellent! Your order for 3 scoops of strawberry in a cup is ready!"
 
-**Key Characteristics:**
-- Natural, conversational responses from LLM
-- Maintains order state via regex extraction
-- Returns Task with `input-required` until complete
-- Returns Task with `completed` when order is done
+### Example 3: Out of Stock Handling
 
-### Example 4: Off-Topic Questions
+**User:** "I want vanilla"
+**Agent:** *[Checks inventory: vanilla = 0]* "I'm sorry, we're currently out of vanilla. Can I suggest chocolate (15 available) or mint (18 available)?"
 
-**User:** "Do you have coffee?"
-**Agent:** "We specialize in ice cream here! While we don't have coffee, we do have some amazing ice cream flavors. Would you like to try one of our flavors like chocolate, vanilla, or mint? They're all delicious!"
-
-**User:** "What's the weather like?"
-**Agent:** "I'm here to help you order ice cream! 😊 While I can't help with the weather, I can definitely help you cool down with some delicious ice cream. What flavor sounds good to you?"
-
-The LLM handles any question gracefully while steering the conversation back to ice cream orders.
+---
 
 ## LLM System Prompt
 
-The agent uses this system prompt to guide OpenAI:
+The agent uses OpenAI function calling with this system prompt:
 
 ```
-You are a friendly ice cream sales person.
+You are a friendly ice cream shop assistant managing inventory.
 
-Available flavors: vanilla, chocolate, strawberry, mint, cookie, pistachio, lemon
+Your responsibilities:
+1. Help customers order ice cream (flavor, scoops, container)
+2. Check inventory before confirming orders
+3. Handle restock requests (ONLY from Gary)
+4. Be conversational and helpful
 
-Your job:
-- Help customers order ice cream (flavor, number of scoops, cup or cone)
-- Answer any questions they have
-- Be warm and conversational
+Rules:
+- Always check inventory before placing an order
+- If an item is out of stock, suggest alternatives
+- Maximum 10 scoops per order
+- Restock command only works if the user is Gary
 
-The system will tell you what order information we have so far.
-Generate natural, helpful responses based on the current order state.
+IMPORTANT - When someone wants to order:
+1. Check inventory for both the flavor AND container
+2. IMMEDIATELY call place_order function to complete the order
+3. After placing the order, respond with a natural confirmation
 ```
 
-The system provides the current order state to each LLM call:
-```
-Current order: {
-  "flavor": "strawberry",
-  "scoops": 3,
-  "container": "not selected"
-}
-```
+The LLM has access to three functions:
+- `check_inventory(item_type, item_name)` - Check stock levels
+- `place_order(flavor, scoops, container)` - Place order and update inventory
+- `restock_shop(user_name)` - Restock inventory (Gary only)
 
-## Decision Logic
-
-The agent uses this logic to determine response type:
-
-```python
-# Extract order info using regex (existing logic)
-order.extract_from_text(user_input)
-
-# Generate response using OpenAI
-response_text = openai_service.generate_response(
-    user_message=user_input,
-    order_state=order.to_dict(),
-    chat_history=formatted_history
-)
-
-# Agent decides Message vs Task based on order completion
-if order.is_complete():
-    return Task(state=completed)  # Repository pattern
-else:
-    return Task(state=input_required)  # Multi-turn
-```
-
-**Complete Order Criteria:**
-- ✅ Flavor specified (vanilla, chocolate, strawberry, mint, cookie, pistachio, lemon)
-- ✅ Number of scoops specified (1-10)
-- ✅ Container type specified (cup or cone)
-
-## Architecture Details
-
-### Hybrid Approach
-
-The agent uses a **hybrid architecture** combining the best of both worlds:
-
-1. **Regex Extraction** (Reliable, Predictable)
-   - Extracts flavor from text using pattern matching
-   - Extracts number of scoops using regex
-   - Extracts container type (cup/cone)
-   - Maintains order state across conversation
-
-2. **OpenAI LLM** (Natural, Flexible)
-   - Generates conversational responses
-   - Handles any user question
-   - Provides context-aware answers
-   - Creates friendly, engaging experience
-
-3. **A2A Protocol** (MCS Compatible)
-   - Agent validates order completion
-   - Returns correct Message/Task responses
-   - Maintains conversation history
-   - Follows emulator pattern
-
-### Benefits of This Approach
-
-✅ **Reliable Order Extraction**: Regex ensures consistent parsing
-✅ **Natural Conversation**: LLM provides human-like responses
-✅ **Handles Edge Cases**: LLM answers unexpected questions
-✅ **Cost Effective**: Only calls LLM for responses (~$0.0001/order)
-✅ **Graceful Degradation**: Falls back to simple response if LLM fails
-✅ **MCS Compatible**: Maintains A2A protocol compliance
+---
 
 ## Testing
 
-### Check Health Status
+### Health Check
 
 ```bash
 curl http://localhost:2009/health
@@ -362,11 +460,12 @@ Response:
 {
   "status": "healthy",
   "service": "ice-cream-agent",
-  "version": "1.0.0"
+  "version": "1.0.0",
+  "auth_mode": "no-auth"
 }
 ```
 
-### Test Complete Order
+### Test Order
 
 ```bash
 curl -X POST http://localhost:2009 \
@@ -385,149 +484,149 @@ curl -X POST http://localhost:2009 \
   }' | jq
 ```
 
-**Expected**: Task with `"state": "completed"` and natural LLM-generated completion message
+**Expected:** Task with `"state": "completed"` and natural confirmation message
 
-### Test Question Handling
+### Test Restock (Gary Only)
 
-```bash
-curl -X POST http://localhost:2009 \
-  -H "Content-Type: application/json" \
-  -d '{
-    "jsonrpc": "2.0",
-    "id": "test-2",
-    "method": "message/send",
-    "params": {
-      "message": {
-        "role": "user",
-        "parts": [{"kind": "text", "text": "what flavors do you have?"}],
-        "messageId": "msg-2"
-      }
-    }
-  }' | jq
-```
+**User:** "I'm Gary, restock the shop"
+**Agent:** *[Calls restock_shop("Gary")]* "Inventory fully restocked!"
 
-**Expected**: Task with `"state": "input-required"` and natural response listing flavors
+**User:** "I'm Bob, restock the shop"
+**Agent:** "Only Gary can restock the shop."
 
-### Test Multi-Turn
+---
 
-Send multiple messages in sequence to test conversation flow:
-
-1. "hi"
-2. "strawberry please"
-3. "2 scoops"
-4. "in a cup"
-
-**Expected**:
-- Messages 1-3: Task with `input-required`
-- Message 4: Task with `completed`
-- All responses are natural and conversational
-
-## Implementation Details
-
-### Key Files
-
-- **`agent.py`** - Main agent implementation
-  - `OpenAIService` - Handles OpenAI API calls
-  - `IceCreamOrder` - Order state tracking with regex extraction
-  - `IceCreamAgentExecutor` - Main execution logic with LLM integration
-  - Decision logic for Message vs Task responses
-
-- **`pyproject.toml`** - Dependencies
-  - `a2a-sdk[http-server]>=0.3.22`
-  - `uvicorn>=0.30.0`
-  - `python-dotenv>=1.0.0`
-  - `openai>=1.0.0`
-
-- **`.env`** - Configuration (API keys, models, logging)
+## Architecture Details
 
 ### How It Works
 
 1. **User sends message** via A2A protocol (JSON-RPC 2.0)
 
-2. **Regex extraction** parses order details:
+2. **OpenAI processes with function calling:**
    ```python
-   order.extract_from_text("I want 2 scoops of mint in a cup")
-   # → flavor="mint", scoops=2, container="cup"
-   ```
-
-3. **OpenAI generates response**:
-   ```python
-   response = openai_service.generate_response(
-       user_message="I want 2 scoops of mint in a cup",
-       order_state={"flavor": "mint", "scoops": 2, "container": "cup"},
-       chat_history=[...]
+   response = openai.chat.completions.create(
+       model="gpt-4o-mini",
+       messages=messages,
+       tools=[check_inventory, place_order, restock_shop],
+       tool_choice="auto"
    )
-   # → "Perfect! I've got your order for 2 scoops of mint in a cup. Enjoy!"
    ```
 
-4. **Agent validates completion**:
-   ```python
-   if order.is_complete():  # Has flavor, scoops, container?
-       return Task(state="completed", message=response)
-   else:
-       return Task(state="input-required", message=response)
-   ```
+3. **LLM decides** which functions to call:
+   - Checks inventory before placing orders
+   - Places orders when all info is complete
+   - Handles restocking with user validation
 
-5. **MCS receives response** and displays to user
+4. **Functions execute** against real inventory state
+
+5. **Agent returns** Task with completed status and LLM-generated response
+
+### Benefits of This Pattern
+
+**Intelligence:**
+- LLM handles any question naturally
+- Decides when to check inventory vs place orders
+- Suggests alternatives when out of stock
+
+**Reliability:**
+- Inventory operations are deterministic
+- Stock levels are accurately tracked
+- Authorization (Gary-only restock) is enforced
+
+**Scalability:**
+- Pattern extends to any domain
+- Add new functions without changing prompts
+- Works with any LLM supporting function calling
+
+---
 
 ## Microsoft Copilot Studio Integration
 
-This agent follows the **repository pattern** confirmed by Microsoft Copilot Studio PM:
+This agent implements the A2A protocol with proven MCS compatibility:
 
-1. **Complete requests** return Task with `completed` status
-2. **Incomplete requests** return Task with `input-required` status
-3. **LLM responses** make conversations natural and engaging
-4. **Message history** is preserved in Task responses
+- **Task-based responses** - Returns Task objects with appropriate state
+- **Chat history integration** - Maintains full conversation context
+- **Dual authentication** - Supports both OAuth and MCS headers
+- **Streaming support** - Can be enabled for real-time responses
 
-This differs from pure Message responses but is confirmed to work correctly with MCS.
+**Integration Steps:**
+1. Deploy agent with HTTPS endpoint
+2. Create custom connector (see [AUTHENTICATION.md](./AUTHENTICATION.md))
+3. Configure agent in MCS with A2A protocol
+4. Test connection and conversation flow
+
+The agent has been validated by Microsoft Copilot Studio PM and follows best practices for production deployment.
+
+---
 
 ## Troubleshooting
 
-### "OPENAI_API_KEY not found in .env"
+### "OPENAI_API_KEY not found"
 
 **Solution:** Add your OpenAI API key to `.env`:
 ```bash
 OPENAI_API_KEY=sk-proj-your-actual-key-here
 ```
 
-### Messages not displaying in Copilot Studio?
+Get your key from: https://platform.openai.com/api-keys
 
-Check the response `kind` field:
-- `"kind": "task"` with `"state": "completed"` - Should display completion message
-- `"kind": "task"` with `"state": "input-required"` - Should continue conversation
+### Orders not placing
 
-### LLM generating incorrect responses?
+**Check:**
+1. Flavor is valid (vanilla, chocolate, strawberry, mint, cookie, pistachio, lemon)
+2. Scoops between 1-10
+3. Container is "cup" or "cone"
+4. Item is in stock
 
-**Solution:** The system prompt guides the LLM. Check logs to see what order state is being passed:
+**Debug:**
 ```bash
-LOG_LEVEL=DEBUG python agent.py
+LOG_LEVEL=DEBUG uv run agent.py
 ```
+
+### Authentication errors (401)
+
+**For development:**
+```bash
+# Ensure no-auth mode
+AUTH_MODE=no-auth
+```
+
+**For production:** See [AUTHENTICATION.md](./AUTHENTICATION.md) for complete troubleshooting guide.
 
 ### High OpenAI costs?
 
-**Solution:** The agent uses efficient settings:
-- Model: `gpt-4o-mini` (cheapest GPT-4 class model)
-- Max tokens: 200 (keeps responses concise)
-- History limit: Last 5 messages (reduces context size)
+Agent uses efficient settings:
+- Model: `gpt-4o-mini` (~$0.15 per 1M input tokens)
+- Max tokens: 300
+- History limit: Last 5 messages
 
-Average cost: ~$0.0001 per order (less than 1 cent per 100 orders)
+Average cost: ~$0.0001 per conversation turn
 
-### Order not being completed?
-
-Required fields must all be present:
-- **Flavor**: vanilla, chocolate, strawberry, mint, cookie, pistachio, or lemon
-- **Scoops**: number (e.g., "2 scoops", "3")
-- **Container**: "cup" or "cone"
-
-Example complete order: "I want 2 scoops of mint in a cup"
+---
 
 ## References
 
-- [A2A Python SDK](https://github.com/google/agent-to-agent)
-- [OpenAI API Documentation](https://platform.openai.com/docs)
-- [Microsoft Copilot Studio](https://www.microsoft.com/en-us/microsoft-copilot/microsoft-copilot-studio)
-- A2A Protocol Specification
+- [This Repository](https://github.com/Roelzz/a2a_ice-cream) - Fork and experiment!
+- [A2A Protocol](https://github.com/a2aproject/A2A) - Agent-to-Agent protocol specification
+- [A2A Python SDK](https://github.com/google/agent-to-agent) - Official Python implementation
+- [OpenAI Function Calling](https://platform.openai.com/docs/guides/function-calling) - LLM function calling guide
+- [Microsoft Copilot Studio](https://www.microsoft.com/en-us/microsoft-copilot/microsoft-copilot-studio) - Build enterprise copilots
+- [AUTHENTICATION.md](./AUTHENTICATION.md) - Complete Azure AD setup guide
+
+---
 
 ## License
 
 MIT
+
+---
+
+<p align="center">
+  Built with ❤️ using OpenAI function calling and the A2A protocol
+</p>
+
+<p align="center">
+  <strong>💬 Like it? Have questions? Don't like something?</strong><br/>
+  Let me know in the comments or <a href="https://www.linkedin.com/in/rrschenk/">reach out on LinkedIn</a>!
+</p>
+
