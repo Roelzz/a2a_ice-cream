@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Environment variables (contains API keys)
+.env
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Package management
+*.egg-info/
+dist/
+build/
+uv.lock
+
+# Documentation (excluding from repo)
+IMPROVEMENTS.md
+ANALYSIS_SUMMARY.md
+
+# Claude
+.claude/
+
+# OS
+.DS_Store
+Thumbs.db

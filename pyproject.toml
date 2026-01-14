@@ -1,0 +1,16 @@
+[project]
+name = "new-a2a-agent"
+version = "1.0.0"
+description = "A2A agent with Message/Task response pattern for MCS compatibility"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "a2a-sdk[http-server]>=0.3.22",
+    "uvicorn>=0.30.0",
+    "python-dotenv>=1.0.0",
+    "openai>=1.0.0",
+]
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
